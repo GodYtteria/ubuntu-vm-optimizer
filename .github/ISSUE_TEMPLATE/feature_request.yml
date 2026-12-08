@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest a safe optimization or option
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should the optimizer do
+    validations:
+      required: true
+  - type: textarea
+    id: benefit
+    attributes:
+      label: Benefit
+      description: What gets faster, smaller or safer, and how you measured it if you did.
+    validations:
+      required: true
+  - type: textarea
+    id: risk
+    attributes:
+      label: Risk and how to undo it
+      description: Which machines or setups could this break, and how a user reverts it.

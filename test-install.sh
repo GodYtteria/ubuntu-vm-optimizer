@@ -9,7 +9,7 @@ check(){ local name="$1"; shift; if "$@"; then echo "PASS $name"; else echo "FAI
 size="$(wc -c <"$script")"
 last_line_start="$(( size - $(tail -n1 "$script" | wc -c) ))"
 
-version_is_007(){ grep -q '^VERSION="0.0.7"' "$script"; }
+version_is_008(){ grep -q '^VERSION="0.0.8"' "$script"; }
 last_line_is_single_statement(){ [[ "$(tail -n1 "$script")" == 'if $SOURCED && [[ "${UVO_LIB:-0}" == 1 ]]; then return 0; else main "$@"; fi' ]]; }
 piped_help(){ bash -s -- --help <"$script" | grep -q '^Usage:'; }
 truncated_runs_nothing(){ head -c "$1" "$script" >"$work/trunc"; local out; out="$(bash -s -- --help <"$work/trunc" 2>&1)" || true; [[ "$out" != *Usage:* && "$out" != *"Run with sudo"* ]]; }
@@ -109,7 +109,7 @@ export FAKE_APT_CALLS="$work/apt-calls"
 run_main_piped(){
   : >"$FAKE_APT_CALLS"
   ( ASSUME_YES=false; ASSUME_REMOVALS=false; PATH="$bin:$PATH"; OS_RELEASE_FILE="$work/os-release"; LOG_FILE="$work/main.log"; TTY_PATH="$work/missing"
-    printf 'y\ny\ny\ny\n' | main --no-dns --no-snap --no-lvm "$@" ) >"$work/main.out" 2>&1
+    printf 'y\ny\ny\ny\n' | main --no-dns --no-tuning --no-snap --no-lvm "$@" ) >"$work/main.out" 2>&1
 }
 piped_yes_run_passes(){ run_main_piped --yes && ! grep -q "apt would prompt" "$work/main.out"; }
 piped_yes_run_used_y(){ grep -q -- '-y .*upgrade' "$FAKE_APT_CALLS" && grep -q -- '-y .*autoremove' "$FAKE_APT_CALLS"; }
@@ -123,7 +123,7 @@ run_main_cascade(){
   if [[ "$answer" != none ]]; then printf '%s\n' "$answer" >"$work/tty-answers"; tty="$work/tty-answers"; fi
   ( ASSUME_YES=false; ASSUME_REMOVALS=false; PATH="$bin:$PATH"; OS_RELEASE_FILE="$work/os-release"; LOG_FILE="$work/main.log"; TTY_PATH="$tty"
     export FAKE_APT_CASCADE="packagekit:ubuntu-server-minimal,software-properties-common"
-    main --no-dns --no-snap --no-lvm "$@" </dev/null ) >"$work/main.out" 2>&1
+    main --no-dns --no-tuning --no-snap --no-lvm "$@" </dev/null ) >"$work/main.out" 2>&1
 }
 cascade_unattended_keeps_package(){
   run_main_cascade none --yes --yes-removals || return 1
@@ -134,7 +134,7 @@ cascade_unattended_keeps_package(){
 cascade_terminal_yes_purges(){ run_main_cascade y --yes --yes-removals && real_purges | grep -q 'purge packagekit$'; }
 cascade_terminal_no_keeps(){ run_main_cascade n --yes --yes-removals && ! real_purges | grep -q packagekit && grep -q 'Kept packagekit' "$work/main.out"; }
 
-check "version is 0.0.7" version_is_007
+check "version is 0.0.8" version_is_008
 check "last line is one if statement calling main" last_line_is_single_statement
 check "piped --help prints usage" piped_help
 for pct in 10 30 60 90; do check "truncated at ${pct}% runs nothing" truncated_runs_nothing "$(( size * pct / 100 ))"; done
