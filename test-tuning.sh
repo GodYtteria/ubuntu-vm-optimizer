@@ -145,7 +145,7 @@ power_applied_on_physical(){
   reset_state; make_cpu; ASSUME_YES=true
   power_step >/dev/null
   grep -qx balance_performance "$work/cpu/cpu1/cpufreq/energy_performance_preference" && grep -qx powersave "$work/cpu/cpu1/cpufreq/scaling_governor" &&
-    grep -q 'echo balance_performance > "\$\$f"' "$unit" && grep -q 'enable uvo-power.service' "$FAKE_SYSTEMCTL_CALLS"
+    grep -q 'echo balance_performance > "\$\$setting_file"' "$unit" && grep -q 'for setting_file in ' "$unit" && grep -q 'enable uvo-power.service' "$FAKE_SYSTEMCTL_CALLS"
 }
 power_save_profile(){
   reset_state; make_cpu; ASSUME_YES=true; POWER_PROFILE="balance_power"
