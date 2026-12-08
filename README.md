@@ -1,136 +1,162 @@
 # Ubuntu Server Optimizer
 
-Interactive, reusable cleanup script based on the steps tested on a small Ubuntu Server VM under Proxmox/KVM. It is intended for headless Ubuntu Server machines, including small 1-vCPU / 2-GB RAM VMs. It checks Ubuntu but does not claim every Ubuntu release or server role has been tested.
+[![test](https://github.com/GodYtteria/ubuntu-vm-optimizer/actions/workflows/test.yml/badge.svg)](https://github.com/GodYtteria/ubuntu-vm-optimizer/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-![Boot time 17.348 s to 5.847 s (66.3% faster) and 20% less RAM in use](docs/before-after.svg)
+One script that makes a fresh Ubuntu Server leaner and faster: it removes what a headless server does not need, tunes the kernel, caps the logs and adds small-VM helpers. It asks before every removal, shows what it is about to do, and can undo its settings with `--revert`.
 
-## One-line install (Ubuntu Server)
+Made for headless Ubuntu Server on a VM (Proxmox, KVM, VMware and others) or a physical machine. Tested on Ubuntu 26.04 LTS.
 
-Run on the Ubuntu server:
+![Fresh Ubuntu 26.04 VM, median of 3 boots: boot time 6.98 s to 6.55 s, RAM in use 355 MB to 342 MB, disk used 2,750 MB to 2,407 MB, running services 20 to 16](docs/before-after.svg)
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/GodYtteria/ubuntu-vm-optimizer/HEAD/optimize-ubuntu-server.sh | sudo bash
-```
+## Quick start
 
-To run only the DNS step, pass the flag after `-s --`:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/GodYtteria/ubuntu-vm-optimizer/HEAD/optimize-ubuntu-server.sh | sudo bash -s -- --dns-only
-```
-
-If you prefer a fixed, reviewed version instead of the newest one, pin the tag:
+Look first. A dry run changes nothing:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/GodYtteria/ubuntu-vm-optimizer/v0.0.7/optimize-ubuntu-server.sh | sudo bash
-```
-
-When the script is piped, questions are asked on your terminal (`/dev/tty`), never from the downloaded text. With no terminal (cron, cloud-init) every question gets the safe answer No and the script prints that it did so. Nothing runs until the last line of the script is reached, so a cut-off download does nothing.
-
-Unattended runs use two flags (put them after `-s --`):
-- `--yes` answers yes to the normal questions: start, `apt-get upgrade`, `apt autoremove`.
-- `--yes-removals` also answers yes to the removals: the optional packages (modemmanager, packagekit, open-iscsi, multipath-tools), the snapd purge and the LVM extend. Without it, unattended runs skip them and print "[AUTO] skipped (use --yes-removals)". A purge that would also remove other packages (for example `ubuntu-server`) is never covered by `--yes-removals`: it needs a `y` typed on a terminal, and unattended runs keep that package.
-
-Example: `curl -fsSL .../optimize-ubuntu-server.sh | sudo bash -s -- --yes`
-
-To read it first, or to run a dry run:
-
-```bash
-curl -fsSLO https://raw.githubusercontent.com/GodYtteria/ubuntu-vm-optimizer/v0.0.7/optimize-ubuntu-server.sh
+curl -fsSLO https://raw.githubusercontent.com/GodYtteria/ubuntu-vm-optimizer/main/optimize-ubuntu-server.sh
 sudo bash optimize-ubuntu-server.sh --dry-run
 ```
 
-The dry run only prints the plan. A normal run asks before each removal. `--expand-lvm` adds the optional LVM question; leave it off to skip it.
+Then run it. It asks on your terminal before each removal:
 
-## What's new
+```bash
+sudo bash optimize-ubuntu-server.sh
+```
 
-**0.0.7 (LTS)**
-- Each optional purge (and the snapd purge) is simulated first. Packages that remove nothing else are purged as before; a package whose purge would also remove other packages, such as `ubuntu-server` or `ubuntu-server-minimal`, is listed and kept unless you answer `y` on a terminal. `--yes-removals` no longer removes Ubuntu metapackages.
+Or in one line:
 
-**0.0.6**
-- One-line install: `curl … | sudo bash`; questions are asked on your terminal, never read from the download.
-- DNS step: AdGuard first, Cloudflare next, Google as fallback, DNS over TLS when available; checked with a live lookup and rolled back on failure.
-- `--dns-only` and `--no-dns`.
-- `--yes` for the normal questions; `--yes-removals` is needed for package removals, the snapd purge and the LVM extend.
-- A cut-off download runs nothing.
-- apt runs non-interactively when piped and keeps your config files.
+```bash
+curl -fsSL https://raw.githubusercontent.com/GodYtteria/ubuntu-vm-optimizer/main/optimize-ubuntu-server.sh | sudo bash
+```
 
-**0.0.2**
-- Guided `apt-get upgrade` (phased updates respected), `--no-upgrade` and `--include-phased`.
+To pin a reviewed release instead of `main`, replace `main` with a tag from [Releases](https://github.com/GodYtteria/ubuntu-vm-optimizer/releases), for example `v0.0.8`.
 
-**Do not use**
-- 0.0.4: apt prompts abort when piped.
-- 0.0.5: test overrides are honoured when piped.
-- 0.0.6: `--yes-removals` can purge `ubuntu-server` and `ubuntu-server-minimal` together with packagekit, open-iscsi or multipath-tools.
-- 0.0.3: superseded by 0.0.7.
+Back up or snapshot the machine before you change a production server.
 
-## What it removes or changes
+## What it does
 
-Nothing is removed without a prompt, except the settings below.
+| Step | What happens | Asks first |
+|---|---|---|
+| 1. Boot target | Sets `multi-user.target` (no desktop session; desktop packages stay installed) | No |
+| 2. Crash and news | Disables `apport.service` and `motd-news.timer` if present | No |
+| 3. Packages | `apt-get update`, shows the upgrade plan, `apt-get upgrade` (phased updates stay phased), clears the APT cache, shows and runs `apt autoremove --purge` | Yes |
+| 4. Unused services | Purges `modemmanager`, `packagekit`, `open-iscsi`, `multipath-tools` when installed. Each purge is simulated first; a package whose purge would also remove other packages (such as `ubuntu-server`) is kept unless you type `y` on a terminal | Yes |
+| 5. Snap | Removes all Snap apps and `snapd` (only if that removes nothing else) | Yes |
+| 6. Disk | Grows the root LVM volume into free space already in its volume group (`--expand-lvm` only) | Yes |
+| 7. Tuning | Kernel memory and network settings, 500 MB journal cap, weekly TRIM, faster boot network wait, guest agent on KVM/QEMU, zram on machines with 4 GB RAM or less (details below) | Only for package installs and the boot wait |
+| 8. CPU power | Physical machines only, with `--power` or `--power-save` | Yes |
+| 9. DNS | AdGuard, then Cloudflare, Google as fallback | Only runs with `--dns` |
+| 10. Report | RAM, disk, failed units, enabled services, boot time, slowest units | No |
 
-Changed without asking:
-- Default boot target set to `multi-user.target` (desktop packages stay installed).
-- `apport.service` and `motd-news.timer` disabled, if present.
-- APT package cache cleared.
-- DNS resolvers set through `/etc/systemd/resolved.conf.d/90-uvo-dns.conf`: AdGuard first, Cloudflare next, Google as fallback, with opportunistic DNS over TLS. Skipped when `systemd-resolved` is not running. The file is only rewritten when its content differs, and an existing file is saved as `90-uvo-dns.conf.bak` first. AdGuard DNS blocks ad and tracker domains on purpose; if you want no filtering, use the non-filtering AdGuard addresses `94.140.14.140` and `94.140.14.141` instead of `94.140.14.14` and `94.140.15.15` in the script (and in the global check). An older `dns.conf` with exactly the same content (from earlier manual runs) is removed only after the new file is written and verified. After the restart an uncached lookup of `example.com` must work and `resolvectl dns` must list `94.140.14.14` on its Global line (exact address, not a prefix); if it fails, the old file is restored (or the new one removed) and the script exits with an error; `--dns-only` cannot be combined with `--no-dns`. Per-link DNS (for example Tailscale's `100.100.100.100`), `/etc/resolv.conf` and netplan are not touched. Skip with `--no-dns`, or run only this step with `--dns-only`.
+Everything is written to `/var/log/ubuntu-server-optimizer.log`.
 
-Asked before each action (answer `y` to run):
-- `apt-get upgrade` after `apt-get update` and a simulated upgrade plan (phased updates stay phased; skip with `--no-upgrade`, include them with `--include-phased`).
-- `apt autoremove --purge` of unused packages (the plan is shown first).
-- Purge of optional packages if installed: `modemmanager`, `packagekit`, `open-iscsi`, `multipath-tools`. Each purge is simulated first; a package whose purge would also remove other packages (on a standard Ubuntu Server, packagekit, open-iscsi and multipath-tools take `ubuntu-server-minimal` with them) is listed and asked separately, and only a `y` typed on a terminal removes it.
-- Removal of all Snap apps and `snapd` (skip with `--no-snap`).
-- Root LVM expansion into existing free VG space (off unless `--expand-lvm` is given).
+### Tuning details (step 7)
 
-Never touched: SSH, Tailscale, UFW, core networking, cloud-init. Docker is not installed. CPU and RAM are not changed.
+| Setting | File | Effect |
+|---|---|---|
+| `vm.swappiness = 10`, `vm.dirty_background_ratio = 5`, `vm.dirty_ratio = 10` | `/etc/sysctl.d/90-uvo-tuning.conf` | Keeps working memory in RAM and writes to disk in smaller, steadier batches |
+| `net.core.default_qdisc = fq`, `net.ipv4.tcp_congestion_control = bbr` | same file, only when the kernel has BBR | Faster, steadier TCP on lossy or long links |
+| `net.core.somaxconn = 4096`, `tcp_mtu_probing = 1`, `tcp_fastopen = 3` | same file | Larger connection backlog, fewer MTU stalls, quicker repeat connections |
+| `SystemMaxUse=500M`, `MaxRetentionSec=1month` | `/etc/systemd/journald.conf.d/90-uvo-size.conf` | Logs can no longer fill the disk |
+| `fstrim.timer` | enabled if it is not | Freed blocks go back to the SSD or thin-provisioned VM disk every week |
+| `systemd-networkd-wait-online --any` | `/etc/systemd/system/systemd-networkd-wait-online.service.d/90-uvo-any.conf` | Boot continues once one network link is up instead of waiting for all of them |
+| `qemu-guest-agent` | package, KVM/QEMU guests only | Clean shutdowns, consistent backups and IP reporting to the hypervisor |
+| zram, half of RAM up to 4 GB, zstd | `systemd-zram-generator` + `/etc/systemd/zram-generator.conf.d/90-uvo-zram.conf`, 4 GB RAM or less only | Compressed swap in RAM, far less swapping to disk |
 
-Flags: `--dry-run`, `--no-snap`, `--no-upgrade`, `--include-phased`, `--no-optional`, `--expand-lvm`, `--no-lvm`, `--no-dns`, `--dns-only`, `-y` (skips only the first prompt; removals still ask).
+The kernel settings are checked when applied; if applying fails, the previous file is restored. Files are only rewritten when their content changes, so running the script again is safe.
 
-## Features
+### CPU power (step 8, physical machines)
 
-- Sets `multi-user.target` as default (does not uninstall desktop packages).
-- Disables `apport.service` and `motd-news.timer` if present.
-- Runs `apt update`, shows a simulated upgrade plan, and asks before `apt upgrade` (phased updates stay phased unless `--include-phased`).
-- Cleans APT cache and simulates `apt autoremove --purge` before asking.
-- Offers removal of `modemmanager`, `packagekit`, `open-iscsi`, and `multipath-tools`.
-- Offers removal of Snap and all installed Snap applications.
-- Can offer to extend the root LVM logical volume if the root is on LVM and the VG already has free space. It does not resize the virtual disk, partition, or physical volume.
-- Sets DNS to AdGuard, then Cloudflare, with Google as fallback, and checks that lookups still work.
-- Reports RAM, disk, failed units, enabled services, boot time, and top 20 slow units.
-- Logs to `/var/log/ubuntu-server-optimizer.log`.
+| Flag | Energy preference | Use it for |
+|---|---|---|
+| `--power` | `balance_performance` | Lower idle power with almost full speed |
+| `--power-save` | `balance_power` | Lowest idle power, for home labs and quiet machines |
+
+It needs the `amd-pstate` or `intel_pstate` driver in active mode, sets the `powersave` governor (which follows the energy preference), and keeps the setting across reboots with `uvo-power.service`. Virtual machines skip it: CPU power belongs to the host.
+
+### DNS (step 9, opt-in)
+
+`--dns` writes `/etc/systemd/resolved.conf.d/90-uvo-dns.conf`: AdGuard DNS (blocks ad and tracker domains), Cloudflare, and Google as fallback, with opportunistic DNS over TLS. After the change an uncached lookup must work, or the old file is restored. Per-link DNS (for example Tailscale or a VPN), `/etc/resolv.conf` and netplan are not touched. `--dns-only` runs only this step.
+
+## Undo
+
+```bash
+sudo bash optimize-ubuntu-server.sh --revert
+```
+
+`--revert` removes every settings file the optimizer wrote (all named `90-uvo-*`, plus `uvo-power.service`) and reloads the affected services. Kernel values go back to the defaults at the next reboot. Packages it installed (`qemu-guest-agent`, `systemd-zram-generator`) and packages it removed are left as they are; reinstall removed ones with `sudo apt install <package>`.
 
 ## Options
 
 ```text
---dry-run       Print plans without making changes
--y, --yes       Answer yes to the normal questions (start, upgrade, autoremove)
---yes-removals  Also answer yes to removals: optional packages (modemmanager, packagekit, open-iscsi, multipath-tools), snapd purge, LVM extend; a purge that also removes other packages still needs a terminal answer
---no-snap       Do not offer Snap removal
---no-upgrade    Do not offer package upgrades
---include-phased Include phased updates (explicit opt-in)
---no-optional   Do not offer optional package removal
---expand-lvm    Offer root LVM expansion if free VG space exists
---no-lvm        Do not offer LVM expansion
---no-dns        Do not set DNS resolvers
---dns-only      Run only the DNS step
--h, --help      Show help
+--dry-run         Print the plan without changing anything
+-y, --yes         Answer yes to the normal questions (start, upgrade, autoremove, tuning installs)
+--yes-removals    Also answer yes to the removals: optional packages, snapd, LVM extend.
+                  A purge that would remove other packages still needs a y on a terminal.
+--no-upgrade      Do not offer package upgrades
+--include-phased  Include phased updates in the upgrade
+--no-optional     Do not offer the optional package removals
+--no-snap         Do not offer Snap removal
+--expand-lvm      Offer to grow the root LVM volume into free volume group space
+--no-tuning       Skip step 7
+--power           Physical machines: CPU energy preference balance_performance
+--power-save      Physical machines: CPU energy preference balance_power
+--dns             Set DNS resolvers (off by default)
+--dns-only        Run only the DNS step
+--revert          Remove the settings files this optimizer wrote, then exit
+-h, --help        Show help
 ```
 
-## Tests
-
-`bash test-dns.sh` runs the DNS step against a temporary directory with a fake restart command. It checks the first write, no write on a second run, the backup, and the rollback after a failed lookup.
+Unattended runs (cloud-init, provisioning scripts): `curl -fsSL .../optimize-ubuntu-server.sh | sudo bash -s -- --yes --yes-removals`. Without a terminal every other question is answered No, and the script prints each one it skipped. Questions are always read from your terminal, never from the downloaded text, and a cut-off download runs nothing.
 
 ## Safety
 
-- Create a Proxmox snapshot or backup before production changes.
-- Do not remove `modemmanager` if using cellular modem hardware.
-- Do not remove `open-iscsi` if using iSCSI storage.
-- Do not remove `multipath-tools` if using multipath storage.
-- Do not remove Snap if required applications/services use Snap.
-- Review every APT removal list. `apt autoremove` may remove Ubuntu metapackages (such as `ubuntu-server`) if dependencies are no longer considered required. Optional purges that would remove other packages are asked separately and are never answered by `--yes-removals`.
-- Cloud-init units are deliberately left alone. They can be important on cloud images and VM templates even if cloud-init currently reports disabled.
-- SSH, Tailscale, UFW, core networking are never disabled. The DNS step leaves Tailscale DNS alone.
-- This does not install Docker, tune application/database configuration, change VM CPU/RAM allocation, resize the virtual disk/partition, or guarantee a specific performance gain.
-- The script is interactive by design; it is not intended for blind unattended deployment.
+- Nothing is removed without a question, and a removal that would take other packages with it always needs a `y` typed on a terminal.
+- SSH, firewalls (UFW), Tailscale and other VPNs, core networking and cloud-init are never changed.
+- No Docker, no application or database tuning, no VM CPU/RAM or disk size changes.
+- Keep `modemmanager` with a cellular modem, `open-iscsi` with iSCSI storage, `multipath-tools` with multipath storage, and Snap if your services use Snap apps. Use `--no-optional` or `--no-snap` in those cases.
+
+## Benchmark
+
+Measured on a fresh Ubuntu 26.04 cloud image VM (2 vCPU, 2 GB RAM, KVM), before and after `--yes --yes-removals`, median of 3 reboots each, RAM read 60 seconds after boot:
+
+| Metric | Before | After | Change |
+|---|---|---|---|
+| Boot time | 6.98 s | 6.55 s | −6.2% |
+| RAM in use | 355 MB | 342 MB | −3.7% |
+| Disk used | 2,750 MB | 2,407 MB | −12.5% |
+| Running services | 20 | 16 | −4 |
+
+A cloud image is already lean. A full installer (ISO) install ships more services and Snap, so it gains more: an earlier measurement on a small ISO-installed VM went from 17.3 s to 5.8 s boot time with 20% less RAM in use. Your numbers depend on the release, the hypervisor and what is installed; run `systemd-analyze` and `free -m` before and after to see yours.
+
+## Tests
+
+Every push and pull request runs ShellCheck and three test suites on GitHub Actions:
+
+| Suite | Covers |
+|---|---|
+| `test-install.sh` | Piped install, prompts from the terminal, unattended defaults, apt flags, removal consent, the metapackage guard |
+| `test-dns.sh` | DNS file write, backup, rollback after a failed lookup |
+| `test-tuning.sh` | Kernel settings and rollback, journal cap, zram, guest agent, boot wait, CPU power, `--revert`, DNS and power off by default |
+
+Run them locally with `bash test-install.sh && bash test-dns.sh && bash test-tuning.sh`.
+
+## What's new
+
+**0.0.8**
+- New tuning step: kernel memory and network settings (BBR when available), 500 MB journal cap, weekly TRIM, faster boot network wait, guest agent on KVM/QEMU, zram on small machines.
+- `--power` and `--power-save` for physical machines.
+- `--revert` removes the settings files the optimizer wrote.
+- DNS is now opt-in with `--dns`; nothing changes your resolvers unless you ask.
+
+**0.0.7**
+- Each optional purge and the snapd purge is simulated first; a purge that would also remove other packages, such as `ubuntu-server`, needs a `y` on a terminal and is never covered by `--yes-removals`.
+
+## Contributing
+
+Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately under the Security tab.
 
 ## License
 
-MIT. Copyright (c) GodYtteria. See [LICENSE](LICENSE).
+[MIT](LICENSE). Use it, change it and share it.

@@ -1,0 +1,28 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Syntax
+        run: bash -n optimize-ubuntu-server.sh
+      - name: ShellCheck
+        run: shellcheck -S warning optimize-ubuntu-server.sh
+      - name: Install and prompt tests
+        run: bash test-install.sh
+      - name: DNS tests
+        run: bash test-dns.sh
+      - name: Tuning tests
+        run: bash test-tuning.sh
