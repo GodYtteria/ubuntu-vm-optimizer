@@ -180,10 +180,10 @@ apt_extra_removals(){
   return 0
 }
 os_release_value(){
-  local v re_double='^"(.*)"$' re_single="^'(.*)'\$"
-  v="$(sed -n "s/^$1=//p" "$OS_RELEASE_FILE" | head -n1)"
-  if [[ "$v" =~ $re_double || "$v" =~ $re_single ]]; then v="${BASH_REMATCH[1]}"; fi
-  printf '%s\n' "$v"
+  local value re_double='^"(.*)"$' re_single="^'(.*)'\$"
+  value="$(sed -n "s/^$1=//p" "$OS_RELEASE_FILE" | head -n1)"
+  if [[ "$value" =~ $re_double || "$value" =~ $re_single ]]; then value="${BASH_REMATCH[1]}"; fi
+  printf '%s\n' "$value"
 }
 package_installed(){ dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null | grep -qx installed; }
 select_prompt_src(){
