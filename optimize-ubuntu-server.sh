@@ -294,7 +294,7 @@ tuning_step(){
 }
 power_unit(){
   printf '[Unit]\nDescription=CPU energy preference set by Ubuntu Server Optimizer\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\n'
-  printf "ExecStart=/bin/sh -c 'for f in %s/cpu[0-9]*/cpufreq/scaling_governor; do echo powersave > \"$\$f\"; done; for f in %s/cpu[0-9]*/cpufreq/energy_performance_preference; do echo %s > \"$\$f\"; done'\n" "$CPU_SYSFS_DIR" "$CPU_SYSFS_DIR" "$POWER_PROFILE"
+  printf "ExecStart=/bin/sh -c 'for setting_file in %s/cpu[0-9]*/cpufreq/scaling_governor; do echo powersave > \"$\$setting_file\"; done; for setting_file in %s/cpu[0-9]*/cpufreq/energy_performance_preference; do echo %s > \"$\$setting_file\"; done'\n" "$CPU_SYSFS_DIR" "$CPU_SYSFS_DIR" "$POWER_PROFILE"
   printf '\n[Install]\nWantedBy=multi-user.target\n'
 }
 power_step(){
