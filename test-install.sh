@@ -76,8 +76,8 @@ cat >"$bin/apt-get" <<'EOS'
 #!/usr/bin/env bash
 echo "$*" >>"$FAKE_APT_CALLS"
 mutating=false; yes=false; simulate=false
-for a in "$@"; do
-  case "$a" in
+for argument in "$@"; do
+  case "$argument" in
     upgrade|purge|autoremove) mutating=true ;;
     -y) yes=true ;;
     -s) simulate=true ;;
@@ -85,11 +85,11 @@ for a in "$@"; do
 done
 if $simulate; then
   past=false
-  for a in "$@"; do
-    [[ "$a" == purge ]] && { past=true; continue; }
-    if ! $past || [[ "$a" == -* ]]; then continue; fi
-    echo "Purg $a [1.0]"
-    if [[ -n "${FAKE_APT_CASCADE:-}" && "${FAKE_APT_CASCADE%%:*}" == "$a" ]]; then
+  for argument in "$@"; do
+    [[ "$argument" == purge ]] && { past=true; continue; }
+    if ! $past || [[ "$argument" == -* ]]; then continue; fi
+    echo "Purg $argument [1.0]"
+    if [[ -n "${FAKE_APT_CASCADE:-}" && "${FAKE_APT_CASCADE%%:*}" == "$argument" ]]; then
       IFS=, read -ra more <<<"${FAKE_APT_CASCADE#*:}"
       for m in "${more[@]}"; do echo "Remv $m:amd64 [1.0]"; done
     fi
