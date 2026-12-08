@@ -18,8 +18,8 @@ piped_override_ignored(){
   local pb="$work/pbin" out
   mkdir -p "$pb"; printf '#!/usr/bin/env bash\necho 0\n' >"$pb/id"; chmod +x "$pb/id"
   printf 'ID=notubuntu\nPRETTY_NAME="UVO-OVERRIDE-MARKER"\n' >"$work/piped-os-release"
-  out="$(UVO_TEST=1 UVO_LIB=1 UVO_OS_RELEASE_FILE="$work/piped-os-release" PATH="$pb:$PATH" setsid bash -s -- --dns-only <"$script" 2>&1)" || true
-  [[ "$out" != *UVO-OVERRIDE-MARKER* && "$out" == *"Ubuntu only"* ]]
+  out="$(UVO_TEST=1 UVO_LIB=1 UVO_OS_RELEASE_FILE="$work/piped-os-release" PATH="$pb:$PATH" setsid bash -x -s -- --dns-only <"$script" 2>&1)" || true
+  [[ "$out" != *UVO-OVERRIDE-MARKER* && "$out" != *"OS_RELEASE_FILE=$work/piped-os-release"* ]] && grep -q '^+ OS_RELEASE_FILE=/etc/os-release$' <<<"$out" && grep -q "os_release_value ID" <<<"$out"
 }
 piped_nonroot_exits_1(){ local out rc=0; out="$(setsid bash -s -- --dns-only <"$script" 2>&1)" || rc=$?; [[ $rc -eq 1 && "$out" == *"Run with sudo"* ]]; }
 
