@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 IFS=$'\n\t'
-VERSION="0.0.6"
+VERSION="0.0.7"
 DRY_RUN=false
 ASSUME_YES=false
 ASSUME_REMOVALS=false
@@ -46,7 +46,9 @@ Usage: sudo ./optimize-ubuntu-server.sh [options]
   --dry-run       Print planned commands/package plan without changing system
   -y, --yes       Answer yes to the normal prompts (upgrade, autoremove, start)
   --yes-removals  Also answer yes to removals: optional packages (modemmanager,
-                  packagekit, open-iscsi, multipath-tools), snapd purge, LVM extend
+                  packagekit, open-iscsi, multipath-tools), snapd purge, LVM extend.
+                  A purge that would also remove other packages (such as
+                  ubuntu-server) is always asked on a terminal and never auto-approved.
   --no-snap       Do not offer Snap removal
   --no-upgrade    Do not offer package upgrades
   --include-phased Include phased updates in apt upgrade (explicit opt-in)
@@ -99,6 +101,24 @@ confirm_removal(){
   if $ASSUME_REMOVALS; then printf '[AUTO] --yes-removals given, answering yes: %s\n' "$1"; return 0; fi
   if $ASSUME_YES; then printf '[AUTO] skipped (use --yes-removals): %s\n' "$1"; return 1; fi
   ask "$1"
+}
+confirm_explicit(){
+  if $DRY_RUN; then printf '[DRY-RUN] Would ask explicit approval: %s\n' "$1"; return 1; fi
+  if [[ "$PROMPT_SRC" == none ]]; then printf '[AUTO] skipped, needs an answer on a terminal (--yes and --yes-removals do not cover it): %s\n' "$1"; return 1; fi
+  local answer=""
+  printf '%s [y/N] ' "$1" >&2
+  read -r answer <"$PROMPT_SRC" || { printf '\n[AUTO] no answer read, using default No\n' >&2; return 1; }
+  [[ "$answer" =~ ^([yY]|[yY][eE][sS])$ ]]
+}
+apt_extra_removals(){
+  local plan name
+  local -A wanted=()
+  for name in "$@"; do wanted["$name"]=1; done
+  plan="$(apt-get -s purge "$@" 2>&1)" || { warn "apt-get -s purge $* failed: $plan"; return 1; }
+  while read -r name; do
+    [[ -n "$name" && -z "${wanted[$name]:-}" ]] && printf '%s\n' "$name"
+  done < <(awk '$1=="Purg" || $1=="Remv" {sub(/:.*/, "", $2); print $2}' <<<"$plan")
+  return 0
 }
 os_release_value(){
   local v re_double='^"(.*)"$' re_single="^'(.*)'\$"
@@ -239,10 +259,24 @@ if $DO_OPTIONAL; then
   if ((${#installed[@]})); then
     printf 'Installed optional packages: %s\n' "${installed[*]}" | tee -a "$LOG_FILE"
     warn "Do not remove modemmanager with cellular hardware, open-iscsi with iSCSI, or multipath-tools with multipath storage."
-    if confirm_removal "Purge all listed optional packages (${installed[*]})?"; then
-      run "${APT_Y[@]}" purge "${installed[@]}"
-      if confirm_optional "Run apt autoremove --purge after optional package removal?"; then run "${APT_Y[@]}" autoremove --purge; fi
-    else log "Skipped optional package removal."; fi
+    alone=(); pulls_more=(); removed_optional=false
+    for pkg in "${installed[@]}"; do
+      if ! extras="$(apt_extra_removals "$pkg")"; then warn "Could not simulate purge of $pkg; keeping it."; continue; fi
+      if [[ -z "$extras" ]]; then alone+=("$pkg"); continue; fi
+      pulls_more+=("$pkg")
+      printf 'Purging %s would also remove: %s\n' "$pkg" "${extras//$'\n'/ }" | tee -a "$LOG_FILE"
+    done
+    if ((${#alone[@]})); then
+      if confirm_removal "Purge optional packages that remove nothing else (${alone[*]})?"; then
+        run "${APT_Y[@]}" purge "${alone[@]}"; removed_optional=true
+      else log "Skipped optional package removal."; fi
+    fi
+    for pkg in "${pulls_more[@]}"; do
+      if confirm_explicit "Purge $pkg together with the packages listed for it above (may include Ubuntu metapackages)?"; then
+        run "${APT_Y[@]}" purge "$pkg"; removed_optional=true
+      else log "Kept $pkg because purging it would remove other packages."; fi
+    done
+    if $removed_optional && confirm_optional "Run apt autoremove --purge after optional package removal?"; then run "${APT_Y[@]}" autoremove --purge; fi
   else log "No listed optional packages installed."; fi
 else log "Optional package removal disabled by flag."; fi
 
@@ -251,7 +285,14 @@ if $DO_SNAP; then
   if command -v snap >/dev/null 2>&1 && dpkg-query -W -f='${db:Status-Status}' snapd 2>/dev/null | grep -qx installed; then
     snap list 2>&1 | tee -a "$LOG_FILE" || true
     warn "This removes ALL Snap applications; required Snap apps/services will stop working."
-    if confirm_removal "Remove all Snap apps and purge snapd?"; then
+    snap_ok=false
+    if ! extras="$(apt_extra_removals snapd)"; then warn "Could not simulate purge of snapd; keeping Snap."
+    elif [[ -z "$extras" ]]; then confirm_removal "Remove all Snap apps and purge snapd?" && snap_ok=true
+    else
+      printf 'Purging snapd would also remove: %s\n' "${extras//$'\n'/ }" | tee -a "$LOG_FILE"
+      confirm_explicit "Remove all Snap apps and purge snapd together with the packages listed above?" && snap_ok=true
+    fi
+    if $snap_ok; then
       mapfile -t snap_names < <(snap list 2>/dev/null | awk 'NR>1 {print $1}' | grep -v '^snapd$' || true)
       for name in "${snap_names[@]}"; do run snap remove "$name" || warn "Could not remove snap $name; continuing."; done
       run "${APT_Y[@]}" purge snapd

@@ -9,7 +9,7 @@ check(){ local name="$1"; shift; if "$@"; then echo "PASS $name"; else echo "FAI
 size="$(wc -c <"$script")"
 last_line_start="$(( size - $(tail -n1 "$script" | wc -c) ))"
 
-version_is_006(){ grep -q '^VERSION="0.0.6"' "$script"; }
+version_is_007(){ grep -q '^VERSION="0.0.7"' "$script"; }
 last_line_is_single_statement(){ [[ "$(tail -n1 "$script")" == 'if $SOURCED && [[ "${UVO_LIB:-0}" == 1 ]]; then return 0; else main "$@"; fi' ]]; }
 piped_help(){ bash -s -- --help <"$script" | grep -q '^Usage:'; }
 truncated_runs_nothing(){ head -c "$1" "$script" >"$work/trunc"; local out; out="$(bash -s -- --help <"$work/trunc" 2>&1)" || true; [[ "$out" != *Usage:* && "$out" != *"Run with sudo"* ]]; }
@@ -83,6 +83,18 @@ for a in "$@"; do
     -s) simulate=true ;;
   esac
 done
+if $simulate; then
+  past=false
+  for a in "$@"; do
+    [[ "$a" == purge ]] && { past=true; continue; }
+    if ! $past || [[ "$a" == -* ]]; then continue; fi
+    echo "Purg $a [1.0]"
+    if [[ -n "${FAKE_APT_CASCADE:-}" && "${FAKE_APT_CASCADE%%:*}" == "$a" ]]; then
+      IFS=, read -ra more <<<"${FAKE_APT_CASCADE#*:}"
+      for m in "${more[@]}"; do echo "Remv $m:amd64 [1.0]"; done
+    fi
+  done
+fi
 if $mutating && ! $simulate; then
   if [[ -t 0 ]]; then exit 0; fi
   if ! $yes || [[ "${DEBIAN_FRONTEND:-}" != noninteractive ]] || [[ "$*" != *"Dpkg::Options::=--force-confold"* ]]; then
@@ -101,11 +113,28 @@ run_main_piped(){
 }
 piped_yes_run_passes(){ run_main_piped --yes && ! grep -q "apt would prompt" "$work/main.out"; }
 piped_yes_run_used_y(){ grep -q -- '-y .*upgrade' "$FAKE_APT_CALLS" && grep -q -- '-y .*autoremove' "$FAKE_APT_CALLS"; }
-piped_yes_skips_removals(){ ! grep -q 'purge modemmanager' "$FAKE_APT_CALLS" && grep -q 'skipped (use --yes-removals)' "$work/main.out"; }
+real_purges(){ grep -vE '(^| )-s( |$)' "$FAKE_APT_CALLS" | grep ' purge ' || true; }
+piped_yes_skips_removals(){ ! real_purges | grep -q 'purge modemmanager' && grep -q 'skipped (use --yes-removals)' "$work/main.out"; }
 piped_removals_run_passes(){ run_main_piped --yes --yes-removals && ! grep -q "apt would prompt" "$work/main.out"; }
 piped_removals_purge_used_y(){ grep -q -- '-y .*purge modemmanager' "$FAKE_APT_CALLS"; }
+run_main_cascade(){
+  local answer="$1" tty="$work/missing"; shift
+  : >"$FAKE_APT_CALLS"
+  if [[ "$answer" != none ]]; then printf '%s\n' "$answer" >"$work/tty-answers"; tty="$work/tty-answers"; fi
+  ( ASSUME_YES=false; ASSUME_REMOVALS=false; PATH="$bin:$PATH"; OS_RELEASE_FILE="$work/os-release"; LOG_FILE="$work/main.log"; TTY_PATH="$tty"
+    export FAKE_APT_CASCADE="packagekit:ubuntu-server-minimal,software-properties-common"
+    main --no-dns --no-snap --no-lvm "$@" </dev/null ) >"$work/main.out" 2>&1
+}
+cascade_unattended_keeps_package(){
+  run_main_cascade none --yes --yes-removals || return 1
+  real_purges | grep -q 'purge modemmanager' && ! real_purges | grep -q packagekit &&
+    grep -q 'Purging packagekit would also remove: ubuntu-server-minimal software-properties-common' "$work/main.out" &&
+    grep -q 'needs an answer on a terminal' "$work/main.out"
+}
+cascade_terminal_yes_purges(){ run_main_cascade y --yes --yes-removals && real_purges | grep -q 'purge packagekit$'; }
+cascade_terminal_no_keeps(){ run_main_cascade n --yes --yes-removals && ! real_purges | grep -q packagekit && grep -q 'Kept packagekit' "$work/main.out"; }
 
-check "version is 0.0.6" version_is_006
+check "version is 0.0.7" version_is_007
 check "last line is one if statement calling main" last_line_is_single_statement
 check "piped --help prints usage" piped_help
 for pct in 10 30 60 90; do check "truncated at ${pct}% runs nothing" truncated_runs_nothing "$(( size * pct / 100 ))"; done
@@ -133,5 +162,8 @@ check "piped main used -y for upgrade and autoremove" piped_yes_run_used_y
 check "piped main --yes skipped removals" piped_yes_skips_removals
 check "piped main --yes --yes-removals succeeds" piped_removals_run_passes
 check "piped main purge used -y" piped_removals_purge_used_y
+check "purge that removes other packages is skipped unattended, even with --yes-removals" cascade_unattended_keeps_package
+check "purge that removes other packages runs after a terminal yes" cascade_terminal_yes_purges
+check "purge that removes other packages is kept after a terminal no" cascade_terminal_no_keeps
 if ((fails)); then echo "$fails check(s) failed"; exit 1; fi
 echo "all checks passed"

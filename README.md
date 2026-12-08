@@ -21,21 +21,21 @@ curl -fsSL https://raw.githubusercontent.com/GodYtteria/ubuntu-vm-optimizer/HEAD
 If you prefer a fixed, reviewed version instead of the newest one, pin the tag:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/GodYtteria/ubuntu-vm-optimizer/v0.0.6/optimize-ubuntu-server.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/GodYtteria/ubuntu-vm-optimizer/v0.0.7/optimize-ubuntu-server.sh | sudo bash
 ```
 
 When the script is piped, questions are asked on your terminal (`/dev/tty`), never from the downloaded text. With no terminal (cron, cloud-init) every question gets the safe answer No and the script prints that it did so. Nothing runs until the last line of the script is reached, so a cut-off download does nothing.
 
 Unattended runs use two flags (put them after `-s --`):
 - `--yes` answers yes to the normal questions: start, `apt-get upgrade`, `apt autoremove`.
-- `--yes-removals` also answers yes to the removals: the optional packages (modemmanager, packagekit, open-iscsi, multipath-tools), the snapd purge and the LVM extend. Without it, unattended runs skip them and print "[AUTO] skipped (use --yes-removals)".
+- `--yes-removals` also answers yes to the removals: the optional packages (modemmanager, packagekit, open-iscsi, multipath-tools), the snapd purge and the LVM extend. Without it, unattended runs skip them and print "[AUTO] skipped (use --yes-removals)". A purge that would also remove other packages (for example `ubuntu-server`) is never covered by `--yes-removals`: it needs a `y` typed on a terminal, and unattended runs keep that package.
 
 Example: `curl -fsSL .../optimize-ubuntu-server.sh | sudo bash -s -- --yes`
 
 To read it first, or to run a dry run:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/GodYtteria/ubuntu-vm-optimizer/v0.0.6/optimize-ubuntu-server.sh
+curl -fsSLO https://raw.githubusercontent.com/GodYtteria/ubuntu-vm-optimizer/v0.0.7/optimize-ubuntu-server.sh
 sudo bash optimize-ubuntu-server.sh --dry-run
 ```
 
@@ -43,7 +43,10 @@ The dry run only prints the plan. A normal run asks before each removal. `--expa
 
 ## What's new
 
-**0.0.6 (LTS)**
+**0.0.7 (LTS)**
+- Each optional purge (and the snapd purge) is simulated first. Packages that remove nothing else are purged as before; a package whose purge would also remove other packages, such as `ubuntu-server` or `ubuntu-server-minimal`, is listed and kept unless you answer `y` on a terminal. `--yes-removals` no longer removes Ubuntu metapackages.
+
+**0.0.6**
 - One-line install: `curl … | sudo bash`; questions are asked on your terminal, never read from the download.
 - DNS step: AdGuard first, Cloudflare next, Google as fallback, DNS over TLS when available; checked with a live lookup and rolled back on failure.
 - `--dns-only` and `--no-dns`.
@@ -57,7 +60,8 @@ The dry run only prints the plan. A normal run asks before each removal. `--expa
 **Do not use**
 - 0.0.4: apt prompts abort when piped.
 - 0.0.5: test overrides are honoured when piped.
-- 0.0.3: superseded by 0.0.6.
+- 0.0.6: `--yes-removals` can purge `ubuntu-server` and `ubuntu-server-minimal` together with packagekit, open-iscsi or multipath-tools.
+- 0.0.3: superseded by 0.0.7.
 
 ## What it removes or changes
 
@@ -72,7 +76,7 @@ Changed without asking:
 Asked before each action (answer `y` to run):
 - `apt-get upgrade` after `apt-get update` and a simulated upgrade plan (phased updates stay phased; skip with `--no-upgrade`, include them with `--include-phased`).
 - `apt autoremove --purge` of unused packages (the plan is shown first).
-- Purge of optional packages if installed: `modemmanager`, `packagekit`, `open-iscsi`, `multipath-tools`.
+- Purge of optional packages if installed: `modemmanager`, `packagekit`, `open-iscsi`, `multipath-tools`. Each purge is simulated first; a package whose purge would also remove other packages (on a standard Ubuntu Server, packagekit, open-iscsi and multipath-tools take `ubuntu-server-minimal` with them) is listed and asked separately, and only a `y` typed on a terminal removes it.
 - Removal of all Snap apps and `snapd` (skip with `--no-snap`).
 - Root LVM expansion into existing free VG space (off unless `--expand-lvm` is given).
 
@@ -98,7 +102,7 @@ Flags: `--dry-run`, `--no-snap`, `--no-upgrade`, `--include-phased`, `--no-optio
 ```text
 --dry-run       Print plans without making changes
 -y, --yes       Answer yes to the normal questions (start, upgrade, autoremove)
---yes-removals  Also answer yes to removals: optional packages (modemmanager, packagekit, open-iscsi, multipath-tools), snapd purge, LVM extend
+--yes-removals  Also answer yes to removals: optional packages (modemmanager, packagekit, open-iscsi, multipath-tools), snapd purge, LVM extend; a purge that also removes other packages still needs a terminal answer
 --no-snap       Do not offer Snap removal
 --no-upgrade    Do not offer package upgrades
 --include-phased Include phased updates (explicit opt-in)
@@ -121,7 +125,7 @@ Flags: `--dry-run`, `--no-snap`, `--no-upgrade`, `--include-phased`, `--no-optio
 - Do not remove `open-iscsi` if using iSCSI storage.
 - Do not remove `multipath-tools` if using multipath storage.
 - Do not remove Snap if required applications/services use Snap.
-- Review every APT removal list. `apt autoremove` may remove Ubuntu metapackages (such as `ubuntu-server`) if dependencies are no longer considered required.
+- Review every APT removal list. `apt autoremove` may remove Ubuntu metapackages (such as `ubuntu-server`) if dependencies are no longer considered required. Optional purges that would remove other packages are asked separately and are never answered by `--yes-removals`.
 - Cloud-init units are deliberately left alone. They can be important on cloud images and VM templates even if cloud-init currently reports disabled.
 - SSH, Tailscale, UFW, core networking are never disabled. The DNS step leaves Tailscale DNS alone.
 - This does not install Docker, tune application/database configuration, change VM CPU/RAM allocation, resize the virtual disk/partition, or guarantee a specific performance gain.
